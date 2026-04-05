@@ -90,23 +90,21 @@ ESP32                MAX7219 (4 modules)
 ### 1. Clone the Repository
 
 ```bash
-git clone <repo-url>
-cd advanced
+git clone https://github.com/arviprabhu/Smart-Clock-ESP32-MAX7219.git
+cd Smart-Clock-ESP32-MAX7219
 ```
 
 ### 2. Configure Wi-Fi & API Credentials
 
-Open `smart_clock.yaml` and update the following sections with your own values:
+Create a `secrets.yaml` file in the project root with your credentials:
 
 ```yaml
-api:
-  encryption:
-    key: "<YOUR_API_KEY>"
-
-wifi:
-  ssid: "<YOUR_WIFI_SSID>"
-  password: "<YOUR_WIFI_PASSWORD>"
+wifi_ssid: "YOUR_WIFI_SSID"
+wifi_password: "YOUR_WIFI_PASSWORD"
+api_key: "YOUR_API_KEY"
 ```
+
+The main configuration (`smart_clock.yaml`) references these via `!secret` directives, so your credentials stay out of version control.
 
 > **Tip:** Generate a new API key with `esphome wizard` or use the Home Assistant ESPHome add-on.
 
@@ -287,14 +285,13 @@ Font sources:
 ## Project Structure
 
 ```
-advanced/
-├── smart_clock.yaml      # Main ESPHome configuration
+Smart-Clock-ESP32-MAX7219/
+├── smart_clock.yaml         # Main ESPHome configuration
+├── secrets.yaml             # Wi-Fi & API credentials (not committed)
 ├── fonts/
-│   ├── basis33.ttf        # Digit font for time display
-│   └── eight-bit-dragon.otf  # Text font for labels and alerts
-├── .esphome/              # ESPHome build cache (auto-generated)
-├── .gitignore
-└── README.md              # This file
+│   ├── basis33.ttf          # Digit font for time display
+│   └── eight-bit-dragon.otf # Text font for labels and alerts
+└── README.md                # This file
 ```
 
 ---
