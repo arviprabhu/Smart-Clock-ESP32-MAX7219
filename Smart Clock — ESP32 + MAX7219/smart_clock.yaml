@@ -1,0 +1,494 @@
+esphome:
+  name: max7219-esp32-reg
+  friendly_name: MAX7219-ESP32-REG
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+web_server:
+  port: 80
+
+# Enable logging
+logger:
+
+datetime:
+  - platform: template
+    name: "2. Night - Start"
+    id: night_mode_start
+    type: time
+    optimistic: true
+    initial_value: "22:00:00"
+    restore_value: true
+
+  - platform: template
+    name: "2. Night - End"
+    id: night_mode_end
+    type: time
+    optimistic: true
+    initial_value: "07:00:00"
+    restore_value: true
+
+globals:
+  - id: time_sync_done
+    type: bool
+    initial_value: 'false'
+  - id: stopwatch_running
+    type: bool
+    initial_value: 'false'
+  - id: stopwatch_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: stopwatch_start
+    type: uint32_t
+    initial_value: '0'
+  - id: timer_running
+    type: bool
+    initial_value: 'false'
+  - id: timer_remaining_sec
+    type: int
+    initial_value: '0'
+  - id: timer_last_tick
+    type: uint32_t
+    initial_value: '0'
+  - id: pomo_running
+    type: bool
+    initial_value: 'false'
+  - id: pomo_remaining_sec
+    type: int
+    initial_value: '1500'
+  - id: pomo_is_break
+    type: bool
+    initial_value: 'false'
+  - id: pomo_cycles
+    type: int
+    initial_value: '0'
+  - id: eye_break_counter
+    type: int
+    initial_value: '1200'
+  - id: eye_break_active
+    type: bool
+    initial_value: 'false'
+  - id: eye_break_display_sec
+    type: int
+    initial_value: '0'
+  - id: stand_counter
+    type: int
+    initial_value: '2700'
+  - id: stand_alert_active
+    type: bool
+    initial_value: 'false'
+  - id: stand_alert_sec
+    type: int
+    initial_value: '0'
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          // Countdown timer tick
+          // Countdown timer tick
+          if (id(timer_running) && id(timer_remaining_sec) > 0) {
+            id(timer_remaining_sec) -= 1;
+            if (id(timer_remaining_sec) <= 0) {
+              id(timer_running) = false;
+              id(timer_remaining_sec) = 0;
+            }
+          }
+          // Pomodoro tick
+          if (id(pomo_running) && id(pomo_remaining_sec) > 0) {
+            id(pomo_remaining_sec) -= 1;
+            if (id(pomo_remaining_sec) <= 0) {
+              if (id(pomo_is_break)) {
+                // Break ended -> start work (25 min)
+                id(pomo_is_break) = false;
+                id(pomo_remaining_sec) = 1500;
+                id(pomo_cycles) += 1;
+              } else {
+                // Work ended -> start break (5 min)
+                id(pomo_is_break) = true;
+                id(pomo_remaining_sec) = 300;
+              }
+            }
+          }
+          // Eye break reminder (20-20-20 rule)
+          if (id(eye_break_active)) {
+            if (id(eye_break_display_sec) > 0) {
+              id(eye_break_display_sec) -= 1;
+            } else {
+              id(eye_break_active) = false;
+              id(eye_break_counter) = 1200; // reset 20 min
+            }
+          } else {
+            id(eye_break_counter) -= 1;
+            if (id(eye_break_counter) <= 0) {
+              id(eye_break_active) = true;
+              id(eye_break_display_sec) = 20; // show for 20 sec
+            }
+          }
+          // Stand up reminder (every 45 min)
+          if (id(stand_alert_active)) {
+            if (id(stand_alert_sec) > 0) {
+              id(stand_alert_sec) -= 1;
+            } else {
+              id(stand_alert_active) = false;
+              id(stand_counter) = 2700; // reset 45 min
+            }
+          } else {
+            id(stand_counter) -= 1;
+            if (id(stand_counter) <= 0) {
+              id(stand_alert_active) = true;
+              id(stand_alert_sec) = 10; // show for 10 sec
+            }
+          }
+
+select:
+  - platform: template
+    name: "1. Display - Page"
+    id: display_page
+    options:
+      - "Clock"
+      - "Text"
+      - "Stopwatch"
+      - "Timer"
+      - "Pomodoro"
+    initial_option: "Clock"
+    optimistic: true
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: "Asia/Kolkata"
+    on_time_sync:
+      then:
+        lambda: |-
+          id(time_sync_done) = true;
+
+text:
+  - platform: template
+    name: "1. Display - Text"
+    id: display_text
+    optimistic: true
+    initial_value: "Hello"
+    min_length: 0
+    max_length: 32
+    mode: text
+
+number:
+  - platform: template
+    name: "1. Display - Brightness"
+    id: display_brightness
+    min_value: 0
+    max_value: 15
+    step: 1
+    initial_value: 5
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "1. Display - Rotate Interval"
+    id: auto_rotate_interval
+    min_value: 3
+    max_value: 30
+    step: 1
+    initial_value: 5
+    optimistic: true
+    unit_of_measurement: "s"
+  - platform: template
+    name: "4. Timer - Minutes"
+    id: timer_minutes_set
+    min_value: 0
+    max_value: 99
+    step: 1
+    initial_value: 5
+    optimistic: true
+    unit_of_measurement: "min"
+    on_value:
+      then:
+        - lambda: |-
+            id(timer_remaining_sec) = (int)x * 60;
+            id(timer_running) = false;
+            id(timer_toggle).publish_state(false);
+
+switch:
+  - platform: template
+    name: "1. Display - Power"
+    id: display_power
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    name: "1. Display - Auto Rotate"
+    id: auto_rotate
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    name: "3. Stopwatch - Start/Stop"
+    id: stopwatch_toggle
+    optimistic: true
+    turn_on_action:
+      - lambda: |-
+          id(stopwatch_running) = true;
+          id(stopwatch_start) = millis() - id(stopwatch_ms);
+    turn_off_action:
+      - lambda: |-
+          id(stopwatch_running) = false;
+          id(stopwatch_ms) = millis() - id(stopwatch_start);
+  - platform: template
+    name: "4. Timer - Start/Stop"
+    id: timer_toggle
+    optimistic: true
+    turn_on_action:
+      - lambda: |-
+          if (id(timer_remaining_sec) > 0) {
+            id(timer_running) = true;
+          }
+    turn_off_action:
+      - lambda: |-
+          id(timer_running) = false;
+  - platform: template
+    name: "5. Pomodoro - Start/Stop"
+    id: pomo_toggle
+    optimistic: true
+    turn_on_action:
+      - lambda: |-
+          id(pomo_running) = true;
+    turn_off_action:
+      - lambda: |-
+          id(pomo_running) = false;
+  - platform: template
+    name: "6. Health - Eye Break"
+    id: eye_break_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    name: "6. Health - Stand Reminder"
+    id: stand_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+button:
+  - platform: template
+    name: "3. Stopwatch - Reset"
+    id: stopwatch_reset
+    on_press:
+      - lambda: |-
+          id(stopwatch_running) = false;
+          id(stopwatch_ms) = 0;
+          id(stopwatch_start) = 0;
+          id(stopwatch_toggle).publish_state(false);
+  - platform: template
+    name: "5. Pomodoro - Reset"
+    id: pomo_reset
+    on_press:
+      - lambda: |-
+          id(pomo_running) = false;
+          id(pomo_is_break) = false;
+          id(pomo_remaining_sec) = 1500;
+          id(pomo_cycles) = 0;
+          id(pomo_toggle).publish_state(false);
+
+# https://www.dafont.com/basis33.font
+font:
+  - file: "fonts/eight-bit-dragon.otf"
+    id: digit_font
+    size: 10
+  - file: "fonts/basis33.ttf"
+    id: digit_font_basis
+    size: 16
+    glyphs: "0123456789 ."
+  - file: "fonts/basis33.ttf"
+    id: digit_font_basis15
+    size: 15
+    glyphs: ": ."
+  - file: "fonts/eight-bit-dragon.otf"
+    id: small_font
+    size: 8
+  - file: "fonts/eight-bit-dragon.otf"
+    id: text_font
+    size: 8
+
+spi:
+  clk_pin: GPIO26
+  mosi_pin: GPIO27
+
+display:
+  - platform: max7219digit
+    id: max_display
+    cs_pin: GPIO25
+    num_chips: 4
+    intensity: 15
+    lambda: |-
+      // Display off, blank everything
+      if (!id(display_power).state) {
+        it.intensity(0);
+        return;
+      }
+
+      // Apply brightness from number entity
+      int brightness = (int)id(display_brightness).state;
+      auto time = id(sntp_time).now();
+
+      // Night mode check (only after time sync)
+      bool is_night_mode = false;
+      if (id(time_sync_done)) {
+        int current_minutes = time.hour * 60 + time.minute;
+
+        auto start = id(night_mode_start).state_as_esptime();
+        int start_minutes = start.hour * 60 + start.minute;
+
+        auto end = id(night_mode_end).state_as_esptime();
+        int end_minutes = end.hour * 60 + end.minute;
+
+        if (start_minutes > end_minutes) {
+          // Crosses midnight (eg 22:00 to 07:00)
+          is_night_mode = (current_minutes >= start_minutes || current_minutes < end_minutes);
+        } else {
+          is_night_mode = (current_minutes >= start_minutes && current_minutes < end_minutes);
+        }
+      }
+      it.intensity(is_night_mode ? 0 : brightness);
+
+      // --- Auto page rotation ---
+      static uint32_t last_rotate = 0;
+      static int rotate_index = 0;
+      static const char* rotate_pages[] = {"Clock"};
+      static const int rotate_count = 1;
+      if (id(auto_rotate).state) {
+        uint32_t now_ms = millis();
+        uint32_t interval_ms = (uint32_t)(id(auto_rotate_interval).state) * 1000;
+        if (now_ms - last_rotate > interval_ms) {
+          last_rotate = now_ms;
+          rotate_index = (rotate_index + 1) % rotate_count;
+          auto call = id(display_page).make_call();
+          call.set_option(rotate_pages[rotate_index]);
+          call.perform();
+        }
+      }
+
+      std::string page = id(display_page).state;
+
+      // Page: Text
+      if (page == "Text") {
+        it.invert_on_off(false);
+        std::string text = id(display_text).state;
+        it.print(0, 0, id(text_font), text.c_str());
+        return;
+      }
+
+      // Page: Stopwatch
+      if (page == "Stopwatch") {
+        it.invert_on_off(false);
+        uint32_t elapsed = id(stopwatch_ms);
+        if (id(stopwatch_running)) {
+          elapsed = millis() - id(stopwatch_start);
+          id(stopwatch_ms) = elapsed;
+        }
+        int total_sec = elapsed / 1000;
+        int mins = total_sec / 60;
+        int secs = total_sec % 60;
+        char buf[10];
+        snprintf(buf, sizeof(buf), "%02d:%02d", mins, secs);
+        it.printf(0, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", mins);
+        it.print(12, 4, id(digit_font_basis15), TextAlign::CENTER_LEFT, ":");
+        it.printf(17, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", secs);
+        return;
+      }
+
+      // Page: Timer (countdown)
+      if (page == "Timer") {
+        it.invert_on_off(false);
+        int remaining = id(timer_remaining_sec);
+        int mins = remaining / 60;
+        int secs = remaining % 60;
+        it.printf(0, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", mins);
+        static bool timer_blink = true;
+        if (id(timer_running) || timer_blink) {
+          it.print(12, 4, id(digit_font_basis15), TextAlign::CENTER_LEFT, ":");
+        }
+        it.printf(17, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", secs);
+        timer_blink = !timer_blink;
+        // Flash when done
+        if (remaining <= 0 && !id(timer_running)) {
+          static bool flash = false;
+          flash = !flash;
+          if (flash) {
+            it.print(0, 0, id(text_font), "DONE!");
+          }
+        }
+        return;
+      }
+
+      // Page: Pomodoro
+      if (page == "Pomodoro") {
+        it.invert_on_off(false);
+        int remaining = id(pomo_remaining_sec);
+        int mins = remaining / 60;
+        int secs = remaining % 60;
+        // Show W or B for Work/Break phase
+        it.printf(0, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", mins);
+        static bool pomo_blink = true;
+        if (id(pomo_running) || pomo_blink) {
+          it.print(12, 4, id(digit_font_basis15), TextAlign::CENTER_LEFT, ":");
+        }
+        it.printf(17, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%02d", secs);
+        pomo_blink = !pomo_blink;
+        // Show phase indicator dot (bottom-right = break)
+        if (id(pomo_is_break)) {
+          it.draw_pixel_at(31, 7, Color(255, 255, 255));
+        }
+        return;
+      }
+
+      // --- Overlay alerts (show on top of any page) ---
+      // Eye break alert
+      if (id(eye_break_enabled).state && id(eye_break_active)) {
+        it.invert_on_off(false);
+        static bool eye_flash = false;
+        eye_flash = !eye_flash;
+        if (eye_flash) {
+          it.print(0, 0, id(text_font), "LOOK AWAY");
+        }
+        return;
+      }
+      // Stand up alert
+      if (id(stand_enabled).state && id(stand_alert_active)) {
+        it.invert_on_off(false);
+        static bool stand_flash = false;
+        stand_flash = !stand_flash;
+        if (stand_flash) {
+          it.print(0, 0, id(text_font), "STAND UP!");
+        }
+        return;
+      }
+
+      // Page: Clock (default)
+      if (!id(time_sync_done)) {
+        it.print(0, 5, id(digit_font_basis), ". . . . . . . .");
+        it.invert_on_off(true);
+        return;
+      }
+      it.invert_on_off(false);
+      static bool clock_should_blink = true;
+
+      it.strftime(0, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%I", time);
+
+      if (is_night_mode || clock_should_blink) {
+        it.strftime(12, 4, id(digit_font_basis15), TextAlign::CENTER_LEFT, ":", time);
+      }
+      it.strftime(17, 5, id(digit_font_basis), TextAlign::CENTER_LEFT, "%M", time);
+      clock_should_blink = !clock_should_blink;
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+captive_portal:
+    
